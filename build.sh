@@ -9,7 +9,7 @@ rm -rf build && mkdir -p build/res build/gen build/classes build/dex
 find app/src/main/res -type f | while read -r f; do "$BT/aapt2" compile "$f" -o build/res/; done
 "$BT/aapt2" link -o build/base.apk -I "$PLAT" --manifest app/src/main/AndroidManifest.xml \
   --java build/gen --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 1 --version-name 1.0 build/res/*.flat
+  --version-code 2 --version-name 1.1 build/res/*.flat
 find app/src/main/java build/gen -name '*.java' > build/sources.txt
 javac -source 8 -target 8 -encoding UTF-8 -nowarn -cp "$PLAT" -d build/classes @build/sources.txt
 "$BT/d8" --lib "$PLAT" --min-api 26 --release --output build/dex $(find build/classes -name '*.class')
@@ -22,6 +22,6 @@ z.close()
 PY
 "$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
 "$BT/apksigner" sign --ks release.jks --ks-pass pass:SoundSync2026 --key-pass pass:SoundSync2026 \
-  --out build/SoundSync-1.0.apk build/aligned.apk
-"$BT/apksigner" verify build/SoundSync-1.0.apk
-sha256sum build/SoundSync-1.0.apk
+  --out build/SoundSync-1.1.apk build/aligned.apk
+"$BT/apksigner" verify build/SoundSync-1.1.apk
+sha256sum build/SoundSync-1.1.apk
