@@ -25,12 +25,12 @@ import android.widget.TextView;
 
 /** Glass design system: pastel background, frosted cards, glowing gradient pills. */
 public class Ui {
-    public static final int TEXT = 0xFF1E1B3A;
-    public static final int MUTED = 0xFF6B6F80;
-    public static final int DIM = 0xFF7A7F93;
+    public static int TEXT = 0xFF1E1B3A;
+    public static int MUTED = 0xFF6B6F80;
+    public static int DIM = 0xFF7A7F93;
     public static final int VIOLET = 0xFF7C5CFF;
     public static final int VIOLET_LIGHT = 0xFFA78BFF;
-    public static final int VIOLET_DEEP = 0xFF5B3BE0;
+    public static int VIOLET_DEEP = 0xFF5B3BE0;
     public static final int MINT = 0xFF5EEAD4;
     public static final int MINT_DARK = 0xFF0B3B34;
     public static final int AQUA = 0xFF4CB8F5;
@@ -40,6 +40,16 @@ public class Ui {
 
     public static int dp(Context c, float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));
+    }
+
+    public static boolean dark = false;
+
+    public static void applyTheme(boolean d) {
+        dark = d;
+        TEXT = d ? 0xFFF3F1FB : 0xFF1E1B3A;
+        MUTED = d ? 0xFFA9A5BF : 0xFF6B6F80;
+        DIM = d ? 0xFF8B87A2 : 0xFF7A7F93;
+        VIOLET_DEEP = d ? 0xFFB7A2FF : 0xFF5B3BE0;
     }
 
     private static Typeface reg, semi;
@@ -81,16 +91,16 @@ public class Ui {
             one = Math.max(1f, dp(c, 1));
             edge.setStyle(Paint.Style.STROKE);
             edge.setStrokeWidth(one);
-            edge.setColor(0x99FFFFFF);
+            edge.setColor(dark ? 0x33FFFFFF : 0x99FFFFFF);
             hi.setStyle(Paint.Style.STROKE);
             hi.setStrokeWidth(one * 1.4f);
         }
 
         @Override protected void onBoundsChange(android.graphics.Rect b) {
             fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
-                    0x80FFFFFF, 0x5EFFFFFF, Shader.TileMode.CLAMP));
+                    dark ? 0x1FFFFFFF : 0x80FFFFFF, dark ? 0x0FFFFFFF : 0x5EFFFFFF, Shader.TileMode.CLAMP));
             hi.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
-                    0xE6FFFFFF, 0x0DFFFFFF, Shader.TileMode.CLAMP));
+                    dark ? 0x40FFFFFF : 0xE6FFFFFF, 0x0DFFFFFF, Shader.TileMode.CLAMP));
         }
 
         @Override public void draw(Canvas cv) {
@@ -209,9 +219,9 @@ public class Ui {
     public static LinearLayout shell(Context c) {
         LinearLayout l = col(c);
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0x59FFFFFF, 0x3DFFFFFF});
+                dark ? new int[]{0x1AFFFFFF, 0x0DFFFFFF} : new int[]{0x59FFFFFF, 0x3DFFFFFF});
         g.setCornerRadius(dp(c, 32));
-        g.setStroke(Math.max(2, dp(c, 1.5f)), 0x99FFFFFF);
+        g.setStroke(Math.max(2, dp(c, 1.5f)), dark ? 0x33FFFFFF : 0x99FFFFFF);
         l.setBackground(g);
         glow(l, c, 0x40504A78, 18);
         return l;
