@@ -46,10 +46,14 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
     Ui.RingPlay playBtn;
     boolean dragging = false;
 
+    android.content.SharedPreferences prefs;
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        prefs = getSharedPreferences("soundsync", MODE_PRIVATE);
+        Ui.applyTheme(prefs.getBoolean("dark", false));
         root = new FrameLayout(this);
-        Drawable bg = getResources().getDrawable(R.drawable.bg);
+        Drawable bg = getResources().getDrawable(Ui.dark ? R.drawable.bg_dark : R.drawable.bg);
         root.setBackground(bg);
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -60,12 +64,58 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         scroll.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
+        setBarIcons();
         applyInsets();
         showHome();
         startTicker();
         if (Build.VERSION.SDK_INT >= 33) {
             try { requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7); } catch (Exception ignored) { }
         }
+    }
+
+    void setBarIcons() {
+        try {
+            int flags = Ui.dark ? 0 : (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        } catch (Exception ignored) { }
+    }
+
+    void toggleTheme() {
+        boolean d = !Ui.dark;
+        prefs.edit().putBoolean("dark", d).apply();
+        Ui.applyTheme(d);
+        root.setBackground(getResources().getDrawable(d ? R.drawable.bg_dark : R.drawable.bg));
+        setBarIcons();
+        if (screen == PLAYER) showPlayer();
+        else if (screen == CLIENT_PLAYER) showClientPlayer();
+        else if (screen == HOST) showHost();
+        else if (screen == JOIN) showJoin();
+        else showHome();
+    }
+
+    void askSleep() {
+        if (host == null) { toast("Pehle Host bano"); return; }
+        final String[] opts = {"Off", "15 min", "30 min", "60 min"};
+        new AlertDialog.Builder(this)
+                .setTitle("Sleep timer")
+                .setItems(opts, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        int[] v2 = {0, 15, 30, 60};
+                        host.setSleep(v2[w]);
+                        showHome();
+                    }
+                })
+                .show();
+    }
+
+    void showHotspotHelp() {
+        new AlertDialog.Builder(this)
+                .setTitle("Hotspot se jodna hai")
+                .setMessage("1. Is phone pe hotspot on karo. Internet ki zaroorat nahi.\n"
+                        + "2. Baaki phones uske WiFi se jodo.\n"
+                        + "3. Unme SoundSync kholo aur Join dabao - host khud list me aa jayega.")
+                .setPositiveButton("Theek hai", null)
+                .show();
     }
 
     void applyInsets() {
@@ -236,19 +286,53 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         steps.addView(stepRow("3", "Play dabao", "Sabhi phones pe gaana ek saath", Ui.VIOLET), marginTop(8));
         v.addView(steps, marginTop(20));
 
-        LinearLayout tip = glassCard(0x3335C7AE);
-        tip.setOrientation(LinearLayout.HORIZONTAL);
-        tip.setGravity(Gravity.CENTER_VERTICAL);
-        TextView ti = Ui.tv(this, "\u266A", 15f, Ui.VIOLET, true);
-        ti.setGravity(Gravity.CENTER);
-        ti.setBackground(Ui.round(0x2E6E3BF0, 0xF2FFFFFF, this, 12));
-        tip.addView(ti, new LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)));
-        TextView tt = body("Tip: song sirf host phone me hona chahiye. Baaki phones pe copy ki zaroorat nahi.", 11f);
-        tt.setLineSpacing(Ui.dp(this, 3), 1f);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        tp.leftMargin = Ui.dp(this, 11);
-        tip.addView(tt, tp);
-        v.addView(tip, marginTop(12));
+        LinearLayout qc = glassCard(0x331E1B3A);
+        qc.addView(tiny("Queue"));
+        if (host == null || host.queueTitles.isEmpty()) {
+            TextView q0 = body("Abhi koi song nahi. Host bano se song chuno.", 11f);
+            qc.addView(q0, marginTop(8));
+        } else {
+            for (int i = 0; i < Math.min(3, host.queueTitles.size()); i++) {
+                LinearLayout r = Ui.row(this);
+                Ui.pad(r, this, 0, 7, 0, 7);
+                TextView n2 = Ui.tv(this, i == host.index ? "\u266A" : String.valueOf(i + 1), 10f, Ui.VIOLET, true);
+                n2.setGravity(Gravity.CENTER);
+                n2.setBackground(Ui.round(0x2E7C5CFF, 0xF2FFFFFF, this, 8));
+                r.addView(n2, new LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22)));
+                LinearLayout midq = Ui.col(this);
+                LinearLayout.LayoutParams mpq = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+                mpq.leftMargin = Ui.dp(this, 10);
+                midq.addView(title(host.queueTitles.get(i), 12f));
+                midq.addView(body(i == host.index ? "abhi baj raha hai" : (i == host.index + 1 ? "next" : "queue me"), 10f), marginTop(1));
+                r.addView(midq, mpq);
+                qc.addView(r);
+            }
+        }
+        v.addView(qc, marginTop(12));
+
+        LinearLayout pill2 = Ui.row(this);
+        TextView sl = Ui.tv(this, host != null && host.sleepMinutes > 0 ? "Sleep " + host.sleepMinutes + " min" : "Sleep timer", 10.5f, 0xFF3B3F55, true);
+        sl.setGravity(Gravity.CENTER);
+        sl.setBackground(Ui.round(0x66FFFFFF, 0x99FFFFFF, this, 24));
+        Ui.pad(sl, this, 10, 11, 10, 11);
+        sl.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View x) { askSleep(); }
+        });
+        Ui.pressable(sl);
+        TextView st2 = Ui.tv(this, "Sync test", 10.5f, 0xFF3B3F55, true);
+        st2.setGravity(Gravity.CENTER);
+        st2.setBackground(Ui.round(0x66FFFFFF, 0x99FFFFFF, this, 24));
+        Ui.pad(st2, this, 10, 11, 10, 11);
+        st2.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View x) { if (host != null) host.beep(); else toast("Pehle Host bano"); }
+        });
+        Ui.pressable(st2);
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        pill2.addView(sl, p1);
+        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        p2.leftMargin = Ui.dp(this, 12);
+        pill2.addView(st2, p2);
+        v.addView(pill2, marginTop(12));
 
         TextView net = Ui.tv(this, "Same WiFi ya hotspot pe, internet ki zaroorat nahi", 10.5f, Ui.DIM, false);
         net.setGravity(Gravity.CENTER);
@@ -280,6 +364,7 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("audio/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try { startActivityForResult(i, REQ_PICK); }
         catch (Exception e) { toast("Files app nahi mila"); }
@@ -287,13 +372,24 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req != REQ_PICK || res != RESULT_OK || data == null || data.getData() == null) return;
-        Uri u = data.getData();
-        try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+        if (req != REQ_PICK || res != RESULT_OK || data == null) return;
+        java.util.ArrayList<Uri> picked = new java.util.ArrayList<Uri>();
+        if (data.getClipData() != null) {
+            for (int k = 0; k < data.getClipData().getItemCount(); k++) {
+                Uri uu = data.getClipData().getItemAt(k).getUri();
+                if (uu != null) picked.add(uu);
+            }
+        } else if (data.getData() != null) {
+            picked.add(data.getData());
+        }
+        if (picked.isEmpty()) return;
+        for (Uri u : picked) {
+            try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+        }
         if (host != null) host.stop();
         host = new HostEngine(this);
         host.setListener(this);
-        host.start(u);
+        host.start(picked);
         SyncService.start(this, "Host chal raha hai");
         showHost();
     }
@@ -358,7 +454,39 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         song.addView(change);
         v.addView(song, marginTop(8));
 
-        v.addView(tiny("Jude hue phones · " + host.devs.size()), marginTop(18));
+        v.addView(tiny("Queue · " + host.queueTitles.size()), marginTop(16));
+        LinearLayout q = glassCard(0x331E1B3A);
+        Ui.pad(q, this, 14, 6, 14, 6);
+        int qn = Math.min(host.queueTitles.size(), 4);
+        for (int i = 0; i < qn; i++) {
+            final int idx = i;
+            LinearLayout r = Ui.row(this);
+            Ui.pad(r, this, 0, 9, 0, 9);
+            boolean cur = i == host.index;
+            TextView num = Ui.tv(this, cur ? "\u266A" : String.valueOf(i + 1), 10f, Ui.VIOLET, true);
+            num.setGravity(Gravity.CENTER);
+            num.setBackground(cur ? Ui.round(0x2E7C5CFF, 0xF2FFFFFF, this, 8) : Ui.round(0x73FFFFFF, 0x66C9CBD6, this, 8));
+            r.addView(num, new LinearLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24)));
+            LinearLayout midq = Ui.col(this);
+            LinearLayout.LayoutParams mpq = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            mpq.leftMargin = Ui.dp(this, 11);
+            midq.addView(title(host.queueTitles.get(i), 12f));
+            midq.addView(body(cur ? "abhi baj raha hai" : (i == host.index + 1 ? "next" : "queue me"), 10f), marginTop(1));
+            r.addView(midq, mpq);
+            TextView go2 = Ui.tv(this, cur ? "PLAY" : "\u25B6", 10f, Ui.VIOLET_DEEP, true);
+            go2.setGravity(Gravity.CENTER);
+            go2.setBackground(Ui.round(0xCCFFFFFF, 0xF2FFFFFF, this, 20));
+            Ui.pad(go2, this, 10, 6, 10, 6);
+            go2.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View x) { if (host != null) { host.jumpTo(idx); showPlayer(); } }
+            });
+            r.addView(go2);
+            q.addView(r);
+            if (i < qn - 1) q.addView(Ui.hline(this));
+        }
+        v.addView(q, marginTop(8));
+
+        v.addView(tiny("Jude hue phones · " + host.devs.size()), marginTop(16));
         LinearLayout devCard = glassCard(0x333FD9BE);
         Ui.pad(devCard, this, 16, 4, 16, 4);
         if (host.devs.isEmpty()) {
@@ -392,6 +520,53 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
                 Ui.pad(ms, this, 9, 5, 9, 5);
                 r.addView(ms);
                 devCard.addView(r);
+
+                LinearLayout ctl = Ui.row(this);
+                Ui.pad(ctl, this, 0, 0, 0, 10);
+                final HostEngine.Dev dd = d;
+                TextView spk = Ui.tv(this, d.volume == 0 ? "\u2715" : "\u266A", 11f, d.volume == 0 ? 0xFFC2543F : 0xFF4A4763, true);
+                spk.setGravity(Gravity.CENTER);
+                spk.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View x) { if (host != null) host.setDevVolume(dd, dd.volume == 0 ? 100 : 0); }
+                });
+                ctl.addView(spk, new LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22)));
+                SeekBar vol = new SeekBar(this);
+                vol.setMax(100);
+                vol.setProgress(d.volume);
+                vol.setPadding(Ui.dp(this, 2), Ui.dp(this, 6), Ui.dp(this, 2), Ui.dp(this, 6));
+                vol.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.VIOLET));
+                vol.setThumbTintList(android.content.res.ColorStateList.valueOf(Ui.VIOLET_DEEP));
+                vol.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x66FFFFFF));
+                vol.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                        if (fromUser) dd.volume = p;
+                    }
+                    public void onStartTrackingTouch(SeekBar sb) { }
+                    public void onStopTrackingTouch(SeekBar sb) { if (host != null) host.setDevVolume(dd, sb.getProgress()); }
+                });
+                LinearLayout.LayoutParams vp2 = new LinearLayout.LayoutParams(0, Ui.dp(this, 30), 1);
+                vp2.leftMargin = Ui.dp(this, 6);
+                ctl.addView(vol, vp2);
+                TextView minus2 = Ui.tv(this, "\u2212", 12f, 0xFF4A4763, true);
+                minus2.setGravity(Gravity.CENTER);
+                minus2.setBackground(Ui.round(0xD9FFFFFF, 0xF2FFFFFF, this, 20));
+                minus2.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View x) { if (host != null) host.setNudge(dd, dd.nudgeMs - 20); }
+                });
+                Ui.pressable(minus2);
+                TextView val2 = Ui.tv(this, (dd.nudgeMs > 0 ? "+" : "") + dd.nudgeMs + " ms", 9f, Ui.VIOLET_DEEP, true);
+                val2.setGravity(Gravity.CENTER);
+                TextView plus2 = Ui.tv(this, "+", 12f, 0xFF4A4763, true);
+                plus2.setGravity(Gravity.CENTER);
+                plus2.setBackground(Ui.round(0xD9FFFFFF, 0xF2FFFFFF, this, 20));
+                plus2.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View x) { if (host != null) host.setNudge(dd, dd.nudgeMs + 20); }
+                });
+                Ui.pressable(plus2);
+                ctl.addView(minus2, new LinearLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24)));
+                ctl.addView(val2, new LinearLayout.LayoutParams(Ui.dp(this, 44), ViewGroup.LayoutParams.WRAP_CONTENT));
+                ctl.addView(plus2, new LinearLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24)));
+                devCard.addView(ctl);
                 if (i < host.devs.size() - 1) devCard.addView(Ui.hline(this));
             }
         }
@@ -413,12 +588,29 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         code.addView(hint, hp2);
         v.addView(code, marginTop(16));
 
-        LinearLayout hs = glassCard(0x3335C7AE);
-        hs.addView(tiny("Hotspot se jodna hai"));
-        hs.addView(stepRow("1", "Is phone pe hotspot on karo", "Internet ki zaroorat nahi", Ui.GREEN), marginTop(10));
-        hs.addView(stepRow("2", "Baaki phones usse jodo", "WiFi list me ye phone dikhega", Ui.GREEN), marginTop(8));
-        hs.addView(stepRow("3", "Unme SoundSync → Join", "Host khud list me aa jayega", Ui.GREEN), marginTop(8));
-        v.addView(hs, marginTop(12));
+        LinearLayout pills = Ui.row(this);
+        TextView beep = Ui.tv(this, "\u2933  Sync test", 11f, 0xFF3B3F55, true);
+        beep.setGravity(Gravity.CENTER);
+        beep.setBackground(Ui.round(0x66FFFFFF, 0x99FFFFFF, this, 24));
+        Ui.pad(beep, this, 10, 12, 10, 12);
+        beep.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View x) { if (host != null) host.beep(); }
+        });
+        Ui.pressable(beep);
+        TextView help = Ui.tv(this, "Hotspot help", 11f, 0xFF3B3F55, true);
+        help.setGravity(Gravity.CENTER);
+        help.setBackground(Ui.round(0x66FFFFFF, 0x99FFFFFF, this, 24));
+        Ui.pad(help, this, 10, 12, 10, 12);
+        help.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View x) { showHotspotHelp(); }
+        });
+        Ui.pressable(help);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        pills.addView(beep, bp);
+        LinearLayout.LayoutParams hpz = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        hpz.leftMargin = Ui.dp(this, 12);
+        pills.addView(help, hpz);
+        v.addView(pills, marginTop(12));
 
         v.addView(flex());
         String btn = host.isPlaying() ? "PLAYER KHOLO" : "SABHI PHONES PE CHALAO";
@@ -457,6 +649,16 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         Ui.glow(live, this, 0x550E8F6F, 6);
         Ui.pad(live, this, 11, 6, 11, 6);
         top.addView(live);
+        FrameLayout moon = Ui.iconButton(this, 38);
+        TextView mg = Ui.tv(this, "\u263E", 15f, Ui.MUTED, true);
+        mg.setGravity(Gravity.CENTER);
+        moon.addView(mg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        moon.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View x) { toggleTheme(); }
+        });
+        LinearLayout.LayoutParams mp2 = new LinearLayout.LayoutParams(Ui.dp(this, 38), Ui.dp(this, 38));
+        mp2.leftMargin = Ui.dp(this, 8);
+        top.addView(moon, mp2);
         v.addView(top, marginTop(4));
 
         FrameLayout cover = new FrameLayout(this);
@@ -493,8 +695,29 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
                 if (host.isPlaying()) host.pause(); else host.play();
             }
         });
+        TextView prev = Ui.tv(this, "\u23EE", 18f, Ui.MUTED, true);
+        prev.setGravity(Gravity.CENTER);
+        prev.setBackground(Ui.round(0xB3FFFFFF, 0xF2FFFFFF, this, 24));
+        Ui.glow(prev, this, 0x33504A78, 6);
+        prev.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View x) { if (host != null) host.prev(); }
+        });
+        Ui.pressable(prev);
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(Ui.dp(this, 104), Ui.dp(this, 104));
-        ringWrap.addView(playBtn, rp);
+        ringWrap.addView(prev, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
+        LinearLayout.LayoutParams rpp = new LinearLayout.LayoutParams(Ui.dp(this, 104), Ui.dp(this, 104));
+        rpp.leftMargin = Ui.dp(this, 18);
+        rpp.rightMargin = Ui.dp(this, 18);
+        ringWrap.addView(playBtn, rpp);
+        TextView nextB = Ui.tv(this, "\u23ED", 18f, Ui.MUTED, true);
+        nextB.setGravity(Gravity.CENTER);
+        nextB.setBackground(Ui.round(0xB3FFFFFF, 0xF2FFFFFF, this, 24));
+        Ui.glow(nextB, this, 0x33504A78, 6);
+        nextB.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View x) { if (host != null) host.next(); }
+        });
+        Ui.pressable(nextB);
+        ringWrap.addView(nextB, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
         v.addView(ringWrap, marginTop(12));
 
         LinearLayout times = Ui.row(this);
@@ -548,6 +771,26 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         vol.addView(vt, new LinearLayout.LayoutParams(Ui.dp(this, 110), ViewGroup.LayoutParams.WRAP_CONTENT));
         vol.addView(vp, new LinearLayout.LayoutParams(Ui.dp(this, 38), Ui.dp(this, 38)));
         v.addView(vol, marginTop(8));
+
+        LinearLayout sleepRow = Ui.row(this);
+        sleepRow.setGravity(Gravity.CENTER);
+        String[] mins = {"Off", "15 min", "30 min", "60 min"};
+        int[] vals = {0, 15, 30, 60};
+        for (int si = 0; si < mins.length; si++) {
+            final int mv = vals[si];
+            boolean on = host.sleepMinutes == mv;
+            TextView chip = Ui.tv(this, mins[si], 10.5f, on ? Ui.WHITE : Ui.MUTED, true);
+            chip.setGravity(Gravity.CENTER);
+            chip.setBackground(on ? Ui.gloss(this, 0xFF9B7CFF, 0xFF6A4BFF, 20) : Ui.round(0x73FFFFFF, 0x99FFFFFF, this, 20));
+            Ui.pad(chip, this, 12, 8, 12, 8);
+            chip.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View x) { if (host != null) { host.setSleep(mv); showPlayer(); } }
+            });
+            LinearLayout.LayoutParams cp3 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp3.rightMargin = Ui.dp(this, 8);
+            sleepRow.addView(chip, cp3);
+        }
+        v.addView(sleepRow, marginTop(10));
 
         LinearLayout sync = glassCard(0x3335C7AE);
         sync.addView(tiny("Sabhi phones · sync"));
@@ -627,7 +870,35 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         top.addView(scan);
         v.addView(top, marginTop(4));
 
-        v.addView(tiny("Aas paas ke rooms"), marginTop(22));
+        String lastIp = prefs.getString("last_ip", "");
+        String lastName = prefs.getString("last_host", "");
+        if (!lastIp.isEmpty()) {
+            LinearLayout rec = glassCard(0x4D5EEAD4);
+            rec.setOrientation(LinearLayout.HORIZONTAL);
+            rec.setGravity(Gravity.CENTER_VERTICAL);
+            TextView ic = Ui.tv(this, "\u21BB", 15f, Ui.GREEN, true);
+            ic.setGravity(Gravity.CENTER);
+            ic.setBackground(Ui.round(0x2E5EEAD4, 0xF2FFFFFF, this, 13));
+            rec.addView(ic, new LinearLayout.LayoutParams(Ui.dp(this, 38), Ui.dp(this, 38)));
+            LinearLayout mid = Ui.col(this);
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            mp.leftMargin = Ui.dp(this, 12);
+            mid.addView(title("Pichhla room", 12.5f));
+            mid.addView(body(lastName + "  ·  " + lastIp, 10f), marginTop(2));
+            rec.addView(mid, mp);
+            TextView jb2 = Ui.tv(this, "JUDO", 10.5f, Ui.WHITE, true);
+            jb2.setBackground(Ui.gloss(this, 0xFF9B7CFF, 0xFF6A4BFF, 20));
+            Ui.glow(jb2, this, 0x669B7CFF, 8);
+            Ui.pad(jb2, this, 14, 8, 14, 8);
+            jb2.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View x) { joinAt(lastIp); }
+            });
+            Ui.pressable(jb2);
+            rec.addView(jb2);
+            v.addView(rec, marginTop(14));
+        }
+
+        v.addView(tiny("Aas paas ke rooms"), marginTop(16));
         if (client.rooms.isEmpty()) {
             LinearLayout wait = glassCard(0x33A46BFF);
             TextView w = body("Host ka phone dhoond raha hoon…\nHost wale phone pe SoundSync khula rakho.", 11.5f);
@@ -872,6 +1143,9 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
     }
 
     public void onConnected() {
+        try {
+            prefs.edit().putString("last_host", client.host).putString("last_ip", client.ipAddress()).apply();
+        } catch (Exception ignored) { }
         SyncService.start(this, "Host se jud gaya");
         showClientPlayer();
     }
