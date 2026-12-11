@@ -35,6 +35,7 @@ import java.util.Random;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 public class HostEngine {
+    public static HostEngine current;
     private static final String TAG = "SoundSyncHost";
     public static final int CTRL_PORT = 8765;
     public static final int HTTP_PORT = 8766;
@@ -54,6 +55,8 @@ public class HostEngine {
         public int pingMs = -1;
         public boolean ready = false;
         public int nudgeMs = 0;
+        public int volume = 100;
+        public boolean muted = false;
         public Socket socket;
         PrintWriter out;
     }
@@ -64,6 +67,11 @@ public class HostEngine {
     private Listener listener;
 
     private Uri uri;
+    public final java.util.ArrayList<Uri> queue = new java.util.ArrayList<Uri>();
+    public final java.util.ArrayList<String> queueTitles = new java.util.ArrayList<String>();
+    public final java.util.ArrayList<Long> queueSizes = new java.util.ArrayList<Long>();
+    public int index = 0;
+    public int sleepMinutes = 0;
     public String title = "";
     public long size = 0;
     public String room = "0000";
@@ -75,6 +83,7 @@ public class HostEngine {
     private volatile boolean running = false;
 
     private MediaPlayer mp;
+    private boolean pendingPlay = false;
     private boolean playing = false;
     private int posAtStart = 0;
     private long startAt = 0;
@@ -88,7 +97,28 @@ public class HostEngine {
 
     public void setListener(Listener l) { listener = l; }
 
+    public void start(java.util.List<Uri> uris) {
+        queue.clear();
+        queueTitles.clear();
+        queueSizes.clear();
+        for (Uri u : uris) {
+            String[] m = readMeta(u);
+            queue.add(u);
+            queueTitles.add(m[0]);
+            queueSizes.add(Long.parseLong(m[1]));
+        }
+        index = 0;
+        startServers(queue.get(0));
+    }
+
     public void start(Uri u) {
+        java.util.ArrayList<Uri> one = new java.util.ArrayList<Uri>();
+        one.add(u);
+        start(one);
+    }
+
+    private void startServers(Uri u) {
+        current = this;
         uri = u;
         String[] meta = readMeta(u);
         title = meta[0];
@@ -154,9 +184,13 @@ public class HostEngine {
             });
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 public void onCompletion(MediaPlayer m) {
-                    playing = false;
-                    posAtStart = 0;
-                    ui.post(new Runnable() { public void run() { if (listener != null) listener.onPlayState(); } });
+                    if (queue.size() > 1) {
+                        next();
+                    } else {
+                        playing = false;
+                        posAtStart = 0;
+                        ui.post(new Runnable() { public void run() { if (listener != null) listener.onPlayState(); } });
+                    }
                 }
             });
         } catch (Exception e) {
@@ -164,6 +198,10 @@ public class HostEngine {
             if (listener != null) listener.onError("Song khol nahi paya: " + e.getMessage());
         }
         ui.post(new Runnable() { public void run() { if (listener != null) listener.onPlayState(); } });
+        if (pendingPlay) {
+            pendingPlay = false;
+            play();
+        }
     }
 
     private void startCtrl() {
@@ -291,6 +329,8 @@ public class HostEngine {
                 } else if ("rtt".equals(t)) {
                     d.pingMs = o.optInt("ms", -1);
                     notifyDevices();
+                } else if ("state?".equals(t)) {
+                    sendStateTo(d);
                 } else if ("ready".equals(t)) {
                     d.ready = true;
                     notifyDevices();
@@ -322,6 +362,8 @@ public class HostEngine {
             o.put("pos", currentPos());
             o.put("startAt", playing ? startAt : 0);
             o.put("vol", volume);
+            o.put("index", index);
+            o.put("total", queue.size());
         } catch (Exception ignored) { }
         return o;
     }
@@ -334,6 +376,8 @@ public class HostEngine {
             o.put("pos", currentPos());
             o.put("startAt", playing ? startAt : 0);
             o.put("vol", volume);
+            o.put("index", index);
+            o.put("total", queue.size());
             d.out.println(o.toString());
         } catch (Exception ignored) { }
     }
@@ -389,9 +433,12 @@ public class HostEngine {
             o.put("pos", posAtStart);
             o.put("startAt", startAt);
             o.put("vol", volume);
+            o.put("index", index);
+            o.put("total", queue.size());
         } catch (Exception ignored) { }
         broadcast(o);
         startSyncTicker();
+        SyncService.update(ctx, true, title);
         ui.post(new Runnable() { public void run() { if (listener != null) listener.onPlayState(); } });
     }
 
@@ -406,6 +453,7 @@ public class HostEngine {
             o.put("pos", posAtStart);
         } catch (Exception ignored) { }
         broadcast(o);
+        SyncService.update(ctx, false, title);
         ui.post(new Runnable() { public void run() { if (listener != null) listener.onPlayState(); } });
     }
 
@@ -467,7 +515,71 @@ public class HostEngine {
         }, 2000);
     }
 
+    public void jumpTo(int i) { jump(i); }
+
+    public void next() { jump(index + 1); }
+
+    public void prev() { jump(index - 1); }
+
+    private void jump(int to) {
+        if (queue.isEmpty()) return;
+        int n = queue.size();
+        index = ((to % n) + n) % n;
+        uri = queue.get(index);
+        title = queueTitles.get(index);
+        size = queueSizes.get(index);
+        try { if (mp != null) { mp.release(); mp = null; } } catch (Exception ignored) { }
+        playing = false;
+        posAtStart = 0;
+        pendingPlay = true;
+        prepareLocalPlayer();
+        JSONObject o = new JSONObject();
+        try {
+            o.put("t", "song");
+            o.put("title", title);
+            o.put("size", size);
+            o.put("index", index);
+            o.put("total", queue.size());
+        } catch (Exception ignored) { }
+        broadcast(o);
+        ui.post(new Runnable() { public void run() { if (listener != null) listener.onPlayState(); } });
+    }
+
+    /** Short tone on every phone at the same instant, so the offset is audible. */
+    public void beep() {
+        long at = SystemClock.elapsedRealtime() + 900;
+        JSONObject o = new JSONObject();
+        try { o.put("t", "beep"); o.put("at", at); } catch (Exception ignored) { }
+        broadcast(o);
+        Tone.play(at);
+    }
+
+    public void setSleep(int minutes) {
+        sleepMinutes = Math.max(0, minutes);
+        ui.removeCallbacks(sleepRunnable);
+        if (sleepMinutes > 0) ui.postDelayed(sleepRunnable, sleepMinutes * 60000L);
+        ui.post(new Runnable() { public void run() { if (listener != null) listener.onPlayState(); } });
+    }
+
+    private final Runnable sleepRunnable = new Runnable() {
+        public void run() {
+            sleepMinutes = 0;
+            if (playing) pause();
+            ui.post(new Runnable() { public void run() { if (listener != null) listener.onPlayState(); } });
+        }
+    };
+
+    public void setDevVolume(Dev d, int v) {
+        d.volume = Math.max(0, Math.min(100, v));
+        d.muted = d.volume == 0;
+        JSONObject o = new JSONObject();
+        try { o.put("t", "vol"); o.put("v", d.volume); } catch (Exception ignored) { }
+        try { if (d.out != null) d.out.println(o.toString()); } catch (Exception ignored) { }
+        ui.post(new Runnable() { public void run() { if (listener != null) listener.onDevices(); } });
+    }
+
     public void stop() {
+        if (current == this) current = null;
         running = false;
         try { if (mp != null) { mp.release(); mp = null; } } catch (Exception ignored) { }
         for (Dev d : devs) { try { d.socket.close(); } catch (Exception ignored) { } }
