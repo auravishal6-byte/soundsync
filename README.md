@@ -1,6 +1,6 @@
-# SoundSync 1.1 - source
+# SoundSync 1.2 - source
 
-Multi-phone synced music player. One phone (host) serves a song from its Files over its own hotspot or the
+Multi-phone synced music player. One phone (host) serves songs from its Files over its own hotspot or the
 same WiFi; the other phones join and play the same song at the same time.
 
 ## Build (no Gradle, no Android Studio)
@@ -11,11 +11,10 @@ aapt2 compile res -> aapt2 link (with -A assets) -> javac -> d8 -> zipalign -> a
 The signing keystore is NOT in this archive. Builds use the `soundsync` key held privately;
 a new version must use the same key to install over an installed copy.
 
-## What changed in 1.1
-Visual language only: one outer glass panel per screen, frosted inner cards and pills, glossy gradient
-buttons, thin borders and inner highlights, Inter bundled in assets/fonts, press-scale, ring-fill and
-screen-change animations, light status bar. The sync engine (ports, protocol, clock math, nudge) is
-unchanged from 1.0.
+## What changed in 1.2
+Queue with auto-advance and next/prev, per-phone volume and mute, wider sync offset (+/-500 ms),
+sleep timer, notification/lock-screen play-pause-next, "Pichhla room" quick connect, dark mode,
+and a sync-test beep fired on every phone at the same instant.
 
 ## How the sync works
 - Host: TCP control server :8765, HTTP file server :8766, UDP discovery :8767
