@@ -64,6 +64,8 @@ public class ClientEngine {
     private BufferedReader in;
 
     public String host = "";
+    private String lastIp = "";
+    public String ipAddress() { return lastIp; }
     public String title = "";
     public String roomCode = "";
     public long size = 0;
@@ -167,6 +169,7 @@ public class ClientEngine {
 
     public void connect(final String ip, final boolean silent) {
         stopDiscovery();
+        lastIp = ip;
         new Thread(new Runnable() {
             public void run() {
                 try {
@@ -312,6 +315,28 @@ public class ClientEngine {
                 } else if ("vol".equals(t)) {
                     volume = o.optInt("v", 100);
                     try { mp.setVolume(volume / 100f, volume / 100f); } catch (Exception ignored) { }
+                } else if ("song".equals(t)) {
+                    final String newTitle = o.optString("title", title);
+                    final long newSize = o.optLong("size", size);
+                    title = newTitle;
+                    size = newSize;
+                    ui.post(new Runnable() { public void run() { if (listener != null) listener.onInfo(); } });
+                    new Thread(new Runnable() {
+                        public void run() {
+                            try {
+                                playing = false;
+                                play.removeCallbacksAndMessages(null);
+                                if (mp != null) { mp.release(); mp = null; }
+                                download("http://" + lastIp + ":" + HostEngine.HTTP_PORT + "/song");
+                                ready = true;
+                                out.println("{\"t\":\"state?\"}");
+                                ui.post(new Runnable() { public void run() { if (listener != null) listener.onState(); } });
+                            } catch (Exception e) { Log.w(TAG, "resong " + e); }
+                        }
+                    }, "resong").start();
+                } else if ("beep".equals(t)) {
+                    long at = o.optLong("at", 0);
+                    Tone.play(at - offset + nudgeMs);
                 } else if ("nudge".equals(t)) {
                     nudgeMs = o.optInt("ms", 0);
                     if (playing && mp != null) {
