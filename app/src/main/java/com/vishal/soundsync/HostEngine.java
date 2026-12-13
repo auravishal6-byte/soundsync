@@ -47,6 +47,8 @@ public class HostEngine {
         void onDevices();
         void onPlayState();
         void onError(String msg);
+        /** The whole session ended (Band karo from the notification, or stop()). */
+        void onStopped();
     }
 
     public static class Dev {
@@ -335,6 +337,12 @@ public class HostEngine {
                     d.ready = true;
                     notifyDevices();
                     sendStateTo(d);
+                } else if ("cmd".equals(t)) {
+                    // Play / pause asked for from a joined phone.
+                    if ("toggle".equals(o.optString("a"))) toggle();
+                } else if ("selfnudge".equals(t)) {
+                    d.nudgeMs = o.optInt("ms", 0);
+                    notifyDevices();
                 } else if ("bye".equals(t)) {
                     break;
                 }
@@ -411,8 +419,18 @@ public class HostEngine {
 
     public boolean isPlaying() { return playing; }
 
+    /** One entry point for every play/pause button, in the app and in the notification. */
+    public void toggle() {
+        if (playing) pause(); else play();
+    }
+
     public void play() {
-        if (mp == null) return;
+        if (mp == null) {
+            // Song still opening (or a failed jump): remember the tap and start as soon as it is ready.
+            pendingPlay = true;
+            prepareLocalPlayer();
+            return;
+        }
         startAt = SystemClock.elapsedRealtime() + LEAD_MS;
         posAtStart = posAtStart >= duration() - 300 ? 0 : posAtStart;
         playing = true;
@@ -461,7 +479,16 @@ public class HostEngine {
         posAtStart = Math.max(0, pos);
         try { mp.seekTo(posAtStart); } catch (Exception ignored) { }
         if (playing) {
+            // Hold this phone too, so it starts with the others instead of jumping 1.5 s ahead.
             startAt = SystemClock.elapsedRealtime() + LEAD_MS;
+            try { if (mp != null && mp.isPlaying()) mp.pause(); } catch (Exception ignored) { }
+            ui.postDelayed(new Runnable() {
+                public void run() {
+                    try {
+                        if (playing && mp != null && !mp.isPlaying()) mp.start();
+                    } catch (Exception e) { Log.w(TAG, "start " + e); }
+                }
+            }, Math.max(0, LEAD_MS - START_COMP_MS));
             JSONObject o = new JSONObject();
             try {
                 o.put("t", "seek");
@@ -484,6 +511,8 @@ public class HostEngine {
             o.put("v", volume);
         } catch (Exception ignored) { }
         broadcast(o);
+        // Repaint so the "Volume N%" label follows the buttons.
+        ui.post(new Runnable() { public void run() { if (listener != null) listener.onPlayState(); } });
     }
 
     public int volume() { return volume; }
@@ -579,6 +608,10 @@ public class HostEngine {
     }
 
     public void stop() {
+        // Tell every joined phone first, so none of them keeps playing into an empty room.
+        JSONObject bye = new JSONObject();
+        try { bye.put("t", "stop"); bye.put("why", "Host ne session band kiya"); } catch (Exception ignored) { }
+        broadcast(bye);
         if (current == this) current = null;
         running = false;
         try { if (mp != null) { mp.release(); mp = null; } } catch (Exception ignored) { }
@@ -589,6 +622,10 @@ public class HostEngine {
         try { if (discSock != null) discSock.close(); } catch (Exception ignored) { }
         try { if (wake != null && wake.isHeld()) wake.release(); } catch (Exception ignored) { }
         try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignored) { }
+        playing = false;
+        posAtStart = 0;
+        SyncService.stop(ctx);
+        ui.post(new Runnable() { public void run() { if (listener != null) listener.onStopped(); } });
     }
 
     public static String findIp() {

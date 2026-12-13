@@ -31,6 +31,7 @@
                 <action android:name="com.vishal.soundsync.PLAY"/>
                 <action android:name="com.vishal.soundsync.NEXT"/>
                 <action android:name="com.vishal.soundsync.PREV"/>
+                <action android:name="com.vishal.soundsync.STOP"/>
             </intent-filter>
         </receiver>
         <service android:name=".SyncService"

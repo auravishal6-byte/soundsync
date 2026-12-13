@@ -66,7 +66,22 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         setContentView(root);
         setBarIcons();
         applyInsets();
-        showHome();
+        // A session outlives this screen (notification buttons, screen off): pick it back up.
+        if (HostEngine.current != null) {
+            host = HostEngine.current;
+            host.setListener(this);
+        } else if (ClientEngine.current != null) {
+            client = ClientEngine.current;
+            client.setListener(this);
+        }
+        if (host != null) {
+            if (host.isPlaying()) showPlayer(); else showHost();
+        } else if (client != null && client.isConnected()) {
+            showClientPlayer();
+        } else {
+            client = null;
+            showHome();
+        }
         startTicker();
         if (Build.VERSION.SDK_INT >= 33) {
             try { requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7); } catch (Exception ignored) { }
@@ -136,13 +151,20 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
     }
 
     void setScreen(int s, View v) {
+        boolean sameScreen = (s == screen);
+        int keepY = scroll.getScrollY();
         screen = s;
         content.removeAllViews();
         LinearLayout shell = Ui.shell(this);
         Ui.pad(shell, this, 16, 16, 16, 14);
         shell.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         content.addView(shell, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        scroll.scrollTo(0, 0);
+        if (sameScreen) {
+            // A repaint (new phone joined, volume, nudge) must not throw the user back to the top.
+            scroll.post(new Runnable() { public void run() { scroll.scrollTo(0, keepY); } });
+        } else {
+            scroll.scrollTo(0, 0);
+        }
         v.setAlpha(0f);
         v.setTranslationY(Ui.dp(this, 14));
         v.animate().alpha(1f).translationY(0f).setDuration(190)
@@ -390,7 +412,7 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         host = new HostEngine(this);
         host.setListener(this);
         host.start(picked);
-        SyncService.start(this, "Host chal raha hai");
+        SyncService.startHost(this, "Host chal raha hai", false);
         showHost();
     }
 
@@ -406,7 +428,7 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
 
     void stopEverything() {
         if (host != null) { host.stop(); host = null; }
-        if (client != null) { client.close("user"); client = null; }
+        if (client != null) { client.close("Join band kar diya"); client = null; }
         SyncService.stop(this);
     }
     // ---------- HOST ----------
@@ -857,7 +879,7 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         LinearLayout top = Ui.row(this);
         top.addView(iconBtn(0, 40, false, new View.OnClickListener() {
             public void onClick(View x) {
-                if (client != null) { client.close("back"); client = null; }
+                if (client != null) { client.close("Join chhod diya"); client = null; }
                 showHome();
             }
         }));
@@ -904,6 +926,18 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
             TextView w = body("Host ka phone dhoond raha hoon…\nHost wale phone pe SoundSync khula rakho.", 11.5f);
             w.setLineSpacing(Ui.dp(this, 3), 1f);
             wait.addView(w);
+            TextView again = Ui.tv(this, "\u21BB  Phir se dhoondo", 11f, Ui.VIOLET, true);
+            again.setGravity(Gravity.CENTER);
+            again.setBackground(Ui.round(0xCCFFFFFF, 0xF2FFFFFF, this, 14));
+            Ui.pad(again, this, 12, 9, 12, 9);
+            again.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View x) {
+                    if (client != null) client.rescan();
+                    toast("Dhoond raha hoon…");
+                }
+            });
+            Ui.pressable(again);
+            wait.addView(again, marginTop(12));
             v.addView(wait, marginTop(8));
         } else {
             for (final ClientEngine.Room r : client.rooms) {
@@ -967,6 +1001,14 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         client.connect(ip);
     }
 
+    /** Leave the session on this phone: stop the music here and tell the host we are gone. */
+    void stopClient(String why) {
+        ClientEngine c = client;
+        client = null;
+        if (c != null) c.close(why);
+        showHome();
+    }
+
     void askIp() {
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_TEXT);
@@ -994,7 +1036,7 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         LinearLayout top = Ui.row(this);
         top.addView(iconBtn(0, 40, true, new View.OnClickListener() {
             public void onClick(View x) {
-                if (client != null) { client.close("back"); client = null; }
+                if (client != null) { client.close("Join chhod diya"); client = null; }
                 showHome();
             }
         }));
@@ -1041,7 +1083,12 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         final float clTarget = client.duration() > 0 ? client.currentPos() / (float) client.duration() : 0f;
         ui.postDelayed(new Runnable() { public void run() { if (playBtn != null) playBtn.setProgressAnimated(clTarget); } }, 160);
         playBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View x) { toast("Play/pause host ke phone se hota hai"); }
+            public void onClick(View x) {
+                if (client == null) return;
+                boolean wasPlaying = client.playing;
+                client.toggle();
+                toast(wasPlaying ? "Host ko pause bheja" : "Host ko play bheja");
+            }
         });
         ringWrap.addView(playBtn, new LinearLayout.LayoutParams(Ui.dp(this, 96), Ui.dp(this, 96)));
         v.addView(ringWrap, marginTop(12));
@@ -1081,6 +1128,17 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         nr.addView(plus, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
         nudgeCard.addView(nr, marginTop(8));
         v.addView(nudgeCard, marginTop(14));
+
+        TextView stop = Ui.pillButton(this, "BAND KARO", 0xFFFF9C9C, 0xFFE05B5B, Ui.WHITE, 0x66E05B5B);
+        Ui.pad(stop, this, 18, 16, 18, 16);
+        stop.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View x) { stopClient("Join band kar diya"); }
+        });
+        Ui.pressable(stop);
+        v.addView(stop, marginTop(16));
+        TextView stopHint = body("Gaana rokne ke liye BAND KARO dabao. Notification se bhi band kar sakte ho.", 10f);
+        stopHint.setGravity(Gravity.CENTER);
+        v.addView(stopHint, marginTop(7));
 
         v.addView(flex());
         TextView foot = Ui.tv(this, "MADE BY VISHAL", 10f, 0xFF8A7FA8, true);
@@ -1146,7 +1204,8 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         try {
             prefs.edit().putString("last_host", client.host).putString("last_ip", client.ipAddress()).apply();
         } catch (Exception ignored) { }
-        SyncService.start(this, "Host se jud gaya");
+        // Joined phone: the shade gets a real "Band karo" instead of host-only buttons.
+        SyncService.startClient(this, client.title + " · jude hue");
         showClientPlayer();
     }
 
@@ -1164,17 +1223,56 @@ public class MainActivity extends Activity implements HostEngine.Listener, Clien
         showHome();
     }
 
+    /** Host session ended (Band karo in the notification, or the host pressed stop). */
+    public void onStopped() {
+        // A new session may already have replaced the one that stopped (Badlo -> pick a song).
+        if (HostEngine.current != null) return;
+        host = null;
+        toast("Session band ho gaya");
+        showHome();
+    }
+
     @Override public void onBackPressed() {
         if (screen == HOME) { super.onBackPressed(); return; }
         if (screen == HOST) { confirmExit(); return; }
         if (screen == PLAYER) { showHost(); return; }
-        if (client != null) { client.close("back"); client = null; }
+        if (client != null) { client.close("Join chhod diya"); client = null; }
         showHome();
     }
 
     @Override protected void onDestroy() {
         super.onDestroy();
-        try { if (host != null) host.stop(); } catch (Exception ignored) { }
-        try { if (client != null) client.close("destroy"); } catch (Exception ignored) { }
+        // Do NOT stop the engines here: the notification keeps working after the screen goes away.
+        // The session ends from "Band karo" in the shade, or from Host screen -> back.
+        try { if (host != null) host.setListener(null); } catch (Exception ignored) { }
+        try { if (client != null) client.setListener(null); } catch (Exception ignored) { }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        refreshFromSession();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        refreshFromSession();
+    }
+
+    /** Coming back to the app while a session is running shows that session again. */
+    void refreshFromSession() {
+        if (host == null && HostEngine.current != null) {
+            host = HostEngine.current;
+            host.setListener(this);
+        }
+        if (client == null && ClientEngine.current != null) {
+            client = ClientEngine.current;
+            client.setListener(this);
+        }
+        if (host != null) {
+            if (host.isPlaying()) { if (screen != PLAYER) showPlayer(); }
+            else if (screen == HOME) showHost();
+        } else if (client != null && client.isConnected()) {
+            if (screen != CLIENT_PLAYER) showClientPlayer();
+        }
     }
 }

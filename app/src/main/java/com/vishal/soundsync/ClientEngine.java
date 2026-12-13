@@ -34,6 +34,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class ClientEngine {
     private static final String TAG = "SoundSyncClient";
 
+    /** The live join, so the notification's "Band karo" can reach it even with the screen closed. */
+    public static ClientEngine current;
+
     public interface Listener {
         void onRooms(List<Room> rooms);
         void onConnected();
@@ -75,6 +78,7 @@ public class ClientEngine {
     public int nudgeMs = 0;
     public boolean ready = false;
     public boolean playing = false;
+    private String closedReason = null;
 
     private long offset = 0;
     private long bestRtt = Long.MAX_VALUE;
@@ -105,13 +109,14 @@ public class ClientEngine {
                     ds.setBroadcast(true);
                     ds.setSoTimeout(700);
                     byte[] req = "SSD?".getBytes("UTF-8");
-                    long until = SystemClock.elapsedRealtime() + 20000;
-                    while (discovering && SystemClock.elapsedRealtime() < until) {
+                    // Keep looking until a room is joined: the auto-connect to the hotspot gateway
+                    // fails on ordinary WiFi, and the old 20 s cap left the Join screen dead.
+                    while (discovering && !connected) {
                         try {
                             ds.send(new DatagramPacket(req, req.length, InetAddress.getByName("255.255.255.255"), HostEngine.DISC_PORT));
                         } catch (Exception ignored) { }
-                        long slot = SystemClock.elapsedRealtime() + 900;
-                        while (discovering && SystemClock.elapsedRealtime() < slot) {
+                        long slot = SystemClock.elapsedRealtime() + 1500;
+                        while (discovering && !connected && SystemClock.elapsedRealtime() < slot) {
                             try {
                                 byte[] buf = new byte[512];
                                 DatagramPacket p = new DatagramPacket(buf, buf.length);
@@ -135,6 +140,16 @@ public class ClientEngine {
                 }
             }
         }, "discovery").start();
+    }
+
+    /** "Dhoondho" on the Join screen: throw the old list away and scan again. */
+    public void rescan() {
+        if (connected) return;
+        discovering = false;
+        connected = false;
+        rooms.clear();
+        ui.post(notifyRooms);
+        ui.postDelayed(new Runnable() { public void run() { startDiscovery(); } }, 300);
     }
 
     public void stopDiscovery() { discovering = false; }
@@ -168,7 +183,6 @@ public class ClientEngine {
     public void connect(final String ip) { connect(ip, false); }
 
     public void connect(final String ip, final boolean silent) {
-        stopDiscovery();
         lastIp = ip;
         new Thread(new Runnable() {
             public void run() {
@@ -193,6 +207,8 @@ public class ClientEngine {
                     size = w.optLong("size", 0);
                     volume = w.optInt("vol", 100);
                     connected = true;
+                    current = ClientEngine.this;
+                    stopDiscovery();
                     acquireLocks();
                     ui.post(new Runnable() { public void run() { if (listener != null) listener.onConnected(); } });
                     measureClock();
@@ -208,6 +224,8 @@ public class ClientEngine {
                     final String msg = e.getMessage() == null ? "Connect nahi hua" : e.getMessage();
                     if (!silent) ui.post(new Runnable() { public void run() { if (listener != null) listener.onError(msg); } });
                     close("connect fail");
+                    // Keep scanning so the Join screen is not left with an empty list and no retry.
+                    if (listener != null && !connected) startDiscovery();
                 }
             }
         }, "connect").start();
@@ -320,6 +338,7 @@ public class ClientEngine {
                     final long newSize = o.optLong("size", size);
                     title = newTitle;
                     size = newSize;
+                    SyncService.startClient(ctx, title);
                     ui.post(new Runnable() { public void run() { if (listener != null) listener.onInfo(); } });
                     new Thread(new Runnable() {
                         public void run() {
@@ -334,6 +353,9 @@ public class ClientEngine {
                             } catch (Exception e) { Log.w(TAG, "resong " + e); }
                         }
                     }, "resong").start();
+                } else if ("stop".equals(t)) {
+                    closedReason = o.optString("why", "Host ne session band kar diya");
+                    break;
                 } else if ("beep".equals(t)) {
                     long at = o.optLong("at", 0);
                     Tone.play(at - offset + nudgeMs);
@@ -349,7 +371,9 @@ public class ClientEngine {
         } catch (Exception e) {
             Log.w(TAG, "read " + e);
         }
-        if (connected) ui.post(new Runnable() { public void run() { if (listener != null) listener.onClosed("Host se connection band ho gaya"); } });
+        // Whatever ended the loop (host stop, host gone, network drop), this phone stops playing.
+        String why = closedReason == null ? "Host se connection band ho gaya" : closedReason;
+        close(why);
     }
 
     private void schedule(int pos, long hostStartAt) {
@@ -400,6 +424,39 @@ public class ClientEngine {
 
     public void setNudge(int ms) {
         nudgeMs = Math.max(-500, Math.min(500, ms));
+        // Tell the host, so its phone list shows the real offset for this phone.
+        try {
+            JSONObject o = new JSONObject();
+            o.put("t", "selfnudge");
+            o.put("ms", nudgeMs);
+            if (out != null) out.println(o.toString());
+        } catch (Exception ignored) { }
+        ui.post(statePost);
+    }
+
+    /** Play / pause asked for on this phone; the host does it for everybody. */
+    public void toggle() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("t", "cmd");
+            o.put("a", "toggle");
+            if (out != null) out.println(o.toString());
+        } catch (Exception ignored) { }
+    }
+
+    public boolean isConnected() { return connected; }
+
+    /** Stop this phone's music right now. */
+    public void stopLocal() {
+        playing = false;
+        play.removeCallbacksAndMessages(null);
+        try {
+            if (mp != null) {
+                if (mp.isPlaying()) mp.pause();
+                mp.release();
+                mp = null;
+            }
+        } catch (Exception ignored) { }
         ui.post(statePost);
     }
 
@@ -417,15 +474,23 @@ public class ClientEngine {
     }
 
     public void close(String reason) {
+        boolean wasConnected = connected;
         connected = false;
         discovering = false;
         play.removeCallbacksAndMessages(null);
-        try { if (mp != null) { mp.release(); mp = null; } } catch (Exception ignored) { }
+        stopLocal();
         try { if (out != null) out.println("{\"t\":\"bye\"}"); } catch (Exception ignored) { }
         try { if (sock != null) sock.close(); } catch (Exception ignored) { }
         try { if (wake != null && wake.isHeld()) wake.release(); } catch (Exception ignored) { }
         try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignored) { }
         ready = false;
         playing = false;
+        if (current == this) current = null;
+        // The "Band karo" notification belongs to this join; take it away with it.
+        SyncService.stop(ctx);
+        final String why = reason == null ? "Join band ho gaya" : reason;
+        if (wasConnected) {
+            ui.post(new Runnable() { public void run() { if (listener != null) listener.onClosed(why); } });
+        }
     }
 }
